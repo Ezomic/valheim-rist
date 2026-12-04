@@ -68,7 +68,8 @@ namespace Rist
             if (_loaded) return;
             _loaded = true;
 
-            if (File.Exists(LedgerPath))
+            var source = Source();
+            if (source != null)
             {
                 // Inside a try, because the alternative is worse than it looks. The read used
                 // to be bare: an IO exception escaped through Ledger.For into the RPC handler
@@ -80,7 +81,7 @@ namespace Rist
                 try
                 {
                     var bad = 0;
-                    foreach (var line in File.ReadAllLines(LedgerPath))
+                    foreach (var line in File.ReadAllLines(source))
                     {
                         if (line.Trim().Length == 0) continue;
 
@@ -91,13 +92,15 @@ namespace Rist
 
                     RistPlugin.Log.LogInfo("Ledger loaded: " + _records.Count + " players" +
                                            (bad > 0 ? ", " + bad + " unreadable lines skipped" : "") + ".");
+
+                    if (source != LedgerPath) Restore(source);
                 }
                 catch (Exception e)
                 {
                     _readFailed = true;
                     _records.Clear();
 
-                    RistPlugin.Log.LogError("The ledger at " + LedgerPath + " could not be read ("
+                    RistPlugin.Log.LogError("The ledger at " + source + " could not be read ("
                         + e.Message + "). Rist will not write to it for the rest of this session, "
                         + "so the file on disk is left exactly as it stands and nobody's progress "
                         + "is lost. Nothing earned until the server is restarted will be kept.");
@@ -111,6 +114,40 @@ namespace Rist
             // Judged once, against the ledger exactly as it came off disk. That timing is the
             // whole point - see JudgeReconcile.
             JudgeReconcile();
+        }
+
+        /// <summary>
+        /// The ledger, or what a save that was cut short left of it: the .tmp is the newer
+        /// whole copy (it is written in full before anything is moved), the .bak the one before.
+        /// </summary>
+        private static string Source()
+        {
+            if (File.Exists(LedgerPath)) return LedgerPath;
+
+            foreach (var spare in new[] { LedgerPath + ".tmp", LedgerPath + ".bak" })
+            {
+                if (!File.Exists(spare)) continue;
+
+                RistPlugin.Log.LogWarning("No ledger at " + LedgerPath + ", but " + spare
+                    + " is there from a save that did not finish; loading that instead.");
+                return spare;
+            }
+
+            return null;
+        }
+
+        // Copied back into place at once, so the next save replaces a real ledger rather than
+        // writing over the only copy that is left.
+        private static void Restore(string source)
+        {
+            try
+            {
+                File.Copy(source, LedgerPath);
+            }
+            catch (Exception e)
+            {
+                RistPlugin.Log.LogWarning("Could not copy " + source + " back to " + LedgerPath + ": " + e.Message);
+            }
         }
 
         // ---- the reconcile gate ------------------------------------------------------------
@@ -278,11 +315,12 @@ namespace Rist
                 foreach (var rec in _records.Values) lines.Add(rec.Serialise());
 
                 // Write beside and move into place, so a crash mid-write cannot leave every
-                // player's progress truncated.
+                // player's progress truncated. Replace, never delete then move: a kill between
+                // those two left only the .tmp, and the next start flushed a fresh ledger over it.
                 var tmp = LedgerPath + ".tmp";
                 File.WriteAllLines(tmp, lines.ToArray());
-                if (File.Exists(LedgerPath)) File.Delete(LedgerPath);
-                File.Move(tmp, LedgerPath);
+                if (File.Exists(LedgerPath)) File.Replace(tmp, LedgerPath, LedgerPath + ".bak");
+                else File.Move(tmp, LedgerPath);
 
                 _dirty = false;
             }
