@@ -7,6 +7,11 @@ and the mod uses [semantic versioning](https://semver.org).
 
 ### Fixed
 
+- A server killed in the middle of saving could lose every character's Rist levels and cards. The save
+  deleted `rist-ledger.txt` and then moved the new copy in, so a kill between the two left only
+  `rist-ledger.txt.tmp`; the next start found no ledger, began a fresh one and saved that over the `.tmp`.
+  The save now replaces the ledger in one step and keeps the previous copy as `rist-ledger.txt.bak`, and a
+  start with no ledger loads the `.tmp` (or else the `.bak`) and copies it back into place (LHM-107).
 - Brimming's eitr thrift (LHM-53) did nothing on Valheim 1.0.17: the game now has a private no-argument
   `Attack.GetAttackEitr` beside the public one, so the patch named an ambiguous method and Harmony refused it.
   It now names the two-argument overload. `rist patches` lists each patch class as applied or FAILED, and
